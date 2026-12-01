@@ -1436,8 +1436,8 @@
       </select>
 
       <select id="sortSelect" class="select-input" aria-label="Sıralama seçimi">
+        <option value="savings-desc" selected>Sırala: En Çok Tasarruf (₺)</option>
         <option value="discount-desc">Sırala: En Yüksek İndirim (%)</option>
-        <option value="savings-desc">Sırala: En Çok Tasarruf (₺)</option>
         <option value="price-asc">Sırala: Fiyat (Artan)</option>
         <option value="price-desc">Sırala: Fiyat (Azalan)</option>
         <option value="name-asc">Sırala: İsim (A-Z)</option>
@@ -1557,6 +1557,8 @@
           "</svg>"
         );
 
+      const DEFAULT_SORT = "savings-desc";
+
       const state = {
         allProducts: [],
         filteredProducts: [],
@@ -1564,7 +1566,7 @@
         selectedMarket: "ALL",
         selectedCategory: "ALL",
         searchQuery: "",
-        sortBy: "discount-desc",
+        sortBy: DEFAULT_SORT,
         onlyDiscounted: false,
         shoppingList: loadShoppingList()
       };
@@ -1889,15 +1891,15 @@
           case "price-desc":
             list.sort((a, b) => b.price - a.price || getDiscountRate(b) - getDiscountRate(a));
             break;
-          case "savings-desc":
-            list.sort((a, b) => getSavingsAmount(b) - getSavingsAmount(a) || getDiscountRate(b) - getDiscountRate(a));
+          case "discount-desc":
+            list.sort((a, b) => getDiscountRate(b) - getDiscountRate(a) || getSavingsAmount(b) - getSavingsAmount(a) || a.price - b.price);
             break;
           case "name-asc":
             list.sort((a, b) => a.name.localeCompare(b.name, "tr-TR"));
             break;
-          case "discount-desc":
+          case "savings-desc":
           default:
-            list.sort((a, b) => getDiscountRate(b) - getDiscountRate(a) || getSavingsAmount(b) - getSavingsAmount(a) || a.price - b.price);
+            list.sort((a, b) => getSavingsAmount(b) - getSavingsAmount(a) || getDiscountRate(b) - getDiscountRate(a) || a.price - b.price);
             break;
         }
 
@@ -1913,7 +1915,8 @@
           state.selectedMarket !== "ALL" ||
           state.selectedCategory !== "ALL" ||
           state.searchQuery.trim() !== "" ||
-          state.onlyDiscounted;
+          state.onlyDiscounted ||
+          state.sortBy !== DEFAULT_SORT;
 
         el.resetFiltersBtn.classList.toggle("visible", hasActiveFilter);
 
@@ -2134,9 +2137,11 @@
         state.selectedCategory = "ALL";
         state.searchQuery = "";
         state.onlyDiscounted = false;
+        state.sortBy = DEFAULT_SORT;
         el.searchInput.value = "";
         el.searchClearBtn.classList.remove("visible");
         el.onlyDiscountedCheck.checked = false;
+        el.sortSelect.value = DEFAULT_SORT;
 
         el.marketTabs.querySelectorAll(".tab-btn").forEach((b) => {
           b.classList.toggle("active", b.getAttribute("data-market") === "ALL");
@@ -2290,6 +2295,7 @@
       }
 
       // Başlat
+      el.sortSelect.value = DEFAULT_SORT;
       updateOfflineBanner(false);
       renderShoppingList();
       fetchProducts();
