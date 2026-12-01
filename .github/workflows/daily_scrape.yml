@@ -1,0 +1,46 @@
+name: Günlük Market İndirimlerini Çek
+
+on:
+  schedule:
+    # Her gün Türkiye saatiyle sabah 08:00 (UTC 05:00)
+    - cron: '0 5 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  scrape-and-update:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Depoyu indir
+        uses: actions/checkout@v4
+
+      - name: Python ortamını kur
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Bağımlılıkları yükle
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: İndirim tarayıcısını çalıştır
+        run: python scraper.py
+
+      - name: Değişiklik varsa products.json dosyasını gönder
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if [[ -n "$(git status --porcelain products.json)" ]]; then
+            DATE_TR=$(TZ="Europe/Istanbul" date "+%d.%m.%Y %H:%M")
+            git add products.json
+            git commit -m "chore: market indirimleri güncellendi (${DATE_TR})"
+            git push
+          else
+            echo "products.json dosyasında değişiklik yok, commit atlandı."
+          fi
