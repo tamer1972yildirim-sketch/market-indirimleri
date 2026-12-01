@@ -1,6 +1,6 @@
 {
-  "updated_at": "01.12.2026 11:17",
-  "count": 787,
+  "updated_at": "01.12.2026 11:37",
+  "count": 785,
   "products": [
     {
       "id": "sok-327892",
@@ -1563,6 +1563,16 @@
       "url": "https://www.migros.com.tr/lipton-earl-grey-demlik-poset-cay-100lu-320-g-p-2f81be"
     },
     {
+      "id": "migros-20000001060004",
+      "market": "Migros",
+      "name": "Doyum Organik Kırmızı Mercimek 1 Kg",
+      "category": "Temel Gıda",
+      "price": 188.97,
+      "old_price": 269.95,
+      "image": "https://images.migrosone.com/sanalmarket/product/01060004/01060004-ddaace.jpg",
+      "url": "https://www.migros.com.tr/doyum-organik-kirmizi-mercimek-1-kg-p-102ca4"
+    },
+    {
       "id": "migros-20000017011048",
       "market": "Migros",
       "name": "SuperFresh İnce Çıtır Patates 1 Kg",
@@ -2153,16 +2163,6 @@
       "url": "https://www.bim.com.tr/aktuel-urunler/gofret-findik-kremali-1-12/aktuel.aspx"
     },
     {
-      "id": "migros-20000007033745",
-      "market": "Migros",
-      "name": "Eti Canga 45 G",
-      "category": "Atıştırmalık & Tatlı",
-      "price": 19.9,
-      "old_price": 24.95,
-      "image": "https://images.migrosone.com/sanalmarket/product/07033745/7033745_1-08aa4e.jpeg",
-      "url": "https://www.migros.com.tr/eti-canga-45-g-p-6b5391"
-    },
-    {
       "id": "migros-20000007030835",
       "market": "Migros",
       "name": "Eti Canga Cookie 45 G",
@@ -2373,16 +2373,6 @@
       "url": "https://www.bim.com.tr/aktuel-urunler/cit-kapak-suzme-cicek-bali-28-11/aktuel.aspx"
     },
     {
-      "id": "migros-20000012500386",
-      "market": "Migros",
-      "name": "Sütaş Süzme Yoğurt 750 G",
-      "category": "Süt & Kahvaltılık",
-      "price": 129.95,
-      "old_price": 159.95,
-      "image": "https://images.migrosone.com/sanalmarket/product/12500386/12500386-8c433e.jpg",
-      "url": "https://www.migros.com.tr/sutas-suzme-yogurt-750-g-p-bebda2"
-    },
-    {
       "id": "sok-857518",
       "market": "ŞOK",
       "name": "Bebelac Gold 2 350 G",
@@ -2441,16 +2431,6 @@
       "old_price": 109.5,
       "image": "https://images.migrosone.com/sanalmarket/product/05056238/05056238_1-aa9f82.jpg",
       "url": "https://www.migros.com.tr/aly-tortilla-lavas-25-cm-6li-390-g-p-4d26ee"
-    },
-    {
-      "id": "migros-20000005056305",
-      "market": "Migros",
-      "name": "Aly Tortilla Lavaş Tam Buğdaylı 6'lı 25 Cm 390 G",
-      "category": "Elektronik",
-      "price": 89.9,
-      "old_price": 109.5,
-      "image": "https://images.migrosone.com/sanalmarket/product/05056305/05056305_1-55fb60.jpg",
-      "url": "https://www.migros.com.tr/aly-tortilla-lavas-tam-bugdayli-6li-25-cm-390-g-p-4d2731"
     },
     {
       "id": "migros-20000030130014",
