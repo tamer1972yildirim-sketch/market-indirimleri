@@ -707,17 +707,40 @@ def _has_migros_good_price_badge(raw: dict[str, Any]) -> bool:
             continue
         b_name = str(badge.get("name") or "").upper()
         b_val = _tr_lower(str(badge.get("value") or ""))
-        if b_name in ("GREAT_PRICE", "GOOD_PRICE", "MIGROSKOP") or "iyi fiyat" in b_val or "migroskop" in b_val:
+        if (
+            b_name in ("GREAT_PRICE", "GOOD_PRICE", "MIGROSKOP", "PRICE_PROMOTED")
+            or "iyi fiyat" in b_val
+            or "migroskop" in b_val
+        ):
             return True
     return bool(raw.get("crmDiscountTags"))
 
 
+def _extract_migros_basket_price(raw: dict[str, Any], regular_price: float | None) -> float | None:
+    """
+    '50 TL Sepette 275 TL' gibi sepet kampanyası etiketlerinden indirimli fiyatı çıkarır.
+    """
+    if regular_price is None or regular_price <= 0:
+        return None
+    for tag_obj in raw.get("crmDiscountTags") or []:
+        if not isinstance(tag_obj, dict):
+            continue
+        tag_text = str(tag_obj.get("tag") or "")
+        m = re.search(r"sepette\s+(\d{1,3}(?:\.\d{3})*(?:,\d{1,2})?)\s*tl", _tr_lower(tag_text))
+        if m:
+            cand = parse_tr_price(m.group(1))
+            if cand is not None and 0 < cand < regular_price:
+                return cand
+    return None
+
+
 def scrape_migros(client: httpx.Client) -> list[dict[str, Any]]:
     """
-    Migros Sanal Market standart indirimli ürünler, Migroskop, İyi Fiyat ve
-    Money/Stokları Bitiriyoruz kampanyalarından ~450-500 tekil ürünü çeker.
+    Migros Sanal Market standart indirimli ürünler, İyi Fiyat etiketli ürünler,
+    Sıvı Yağ / Zeytinyağı kampanyaları ve Migroskop listelerinden 1500'e kadar
+    tekil ürünü çeker.
     """
-    logger.info("[Migros] İndirimli ürünler, Migroskop ve İyi Fiyat kampanyaları çekiliyor...")
+    logger.info("[Migros] İndirimli ürünler, İyi Fiyat ve Sıvı Yağ / Zeytinyağı kampanyaları çekiliyor...")
     migros_headers = {
         **DEFAULT_HEADERS,
         "Accept": "application/json, text/plain, */*",
@@ -725,19 +748,24 @@ def scrape_migros(client: httpx.Client) -> list[dict[str, Any]]:
         "X-PWA": "true",
     }
 
-    # (ekran yolu, sayfa sınırı, yalnızca indirim/İyi Fiyat rozeti filtresi)
+    # (ekran yolu, sayfa sınırı, yalnızca indirim / İyi Fiyat / kampanya rozeti filtresi)
+    # Öncelikli kategoriler (Sıvı Yağ / Zeytinyağı ve İyi Fiyat) en başta taranır.
     screens: list[tuple[str, int, bool]] = [
-        ("tum-indirimli-urunler-dt-0", 13, False),
-        ("migroskop-urunleri-dt-3", 6, False),
-        ("products?q=iyi%20fiyat", 2, True),
-        ("products?q=migros&sirala=onerilenler", 5, True),
-        ("stoklari-bitiriyoruz-dt-4", 2, False),
-        ("money-indirimli-market-urunleri-dt-5", 3, False),
-        ("coklu-indirim-kampanyalari-ve-hediyeli-urunler-dt-1", 2, False),
+        ("sivi-yag-c-76", 5, True),
+        ("products?q=zeytinya%C4%9F%C4%B1", 4, True),
+        ("products?q=s%C4%B1v%C4%B1%20ya%C4%9F", 3, True),
+        ("products?q=iyi%20fiyat", 3, True),
+        ("products?q=migros&sirala=onerilenler", 15, True),
+        ("tum-indirimli-urunler-dt-0", 32, False),
+        ("migroskop-urunleri-dt-3", 12, False),
+        ("money-indirimli-market-urunleri-dt-5", 8, False),
+        ("stoklari-bitiriyoruz-dt-4", 4, False),
+        ("coklu-indirim-kampanyalari-ve-hediyeli-urunler-dt-1", 3, False),
     ]
 
     raw_products: list[dict[str, Any]] = []
-    max_migros_products = 500
+    seen_unique_ids: set[str] = set()
+    max_migros_products = 1500
 
     for slug, max_pages, filter_badge_or_disc in screens:
         for page in range(1, max_pages + 1):
@@ -773,6 +801,13 @@ def scrape_migros(client: httpx.Client) -> list[dict[str, Any]]:
                 price = round(float(shown_raw) / 100.0, 2) if isinstance(shown_raw, (int, float)) and shown_raw > 0 else None
                 old_price = round(float(regular_raw) / 100.0, 2) if isinstance(regular_raw, (int, float)) and regular_raw > 0 else None
 
+                # Sepette özel indirim etiketi varsa (ör. '50 TL Sepette 275 TL') kampanya fiyatını uygula
+                if price is not None and (old_price is None or old_price <= price):
+                    basket_price = _extract_migros_basket_price(raw, regular_price=old_price or price)
+                    if basket_price is not None:
+                        old_price = old_price or price
+                        price = basket_price
+
                 if filter_badge_or_disc:
                     has_direct_disc = old_price is not None and price is not None and old_price > price
                     if not (has_direct_disc or _has_migros_good_price_badge(raw)):
@@ -800,8 +835,9 @@ def scrape_migros(client: httpx.Client) -> list[dict[str, Any]]:
                     else "https://www.migros.com.tr/tum-indirimli-urunler-dt-0"
                 )
 
+                pid = f"migros-{raw_id}"
                 item = build_product(
-                    product_id=f"migros-{raw_id}",
+                    product_id=pid,
                     market="Migros",
                     name=name,
                     category=normalize_category(raw_cat, name),
@@ -812,11 +848,12 @@ def scrape_migros(client: httpx.Client) -> list[dict[str, Any]]:
                 )
                 if item:
                     raw_products.append(item)
+                    seen_unique_ids.add(pid)
 
-            time.sleep(0.18)
-            if len(deduplicate_products(raw_products)) >= max_migros_products:
+            time.sleep(0.12)
+            if len(seen_unique_ids) >= max_migros_products:
                 break
-        if len(deduplicate_products(raw_products)) >= max_migros_products:
+        if len(seen_unique_ids) >= max_migros_products:
             break
 
     products = deduplicate_products(raw_products)[:max_migros_products]
