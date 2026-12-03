@@ -1663,7 +1663,10 @@
       }
 
       function normalizeTr(str) {
-        return String(str || "").toLocaleLowerCase("tr-TR");
+        return String(str || "")
+          .normalize("NFC")
+          .toLocaleLowerCase("tr-TR")
+          .replace(/\u0307/g, "");
       }
 
       // localStorage İşlemleri
@@ -1867,7 +1870,7 @@
       function applyFilters(resetLimit = true) {
         if (resetLimit) state.visibleLimit = PAGE_SIZE;
 
-        const q = normalizeTr(state.searchQuery.trim());
+        const q = normalizeTr(state.searchQuery.trim().toLocaleLowerCase("tr-TR"));
         const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
 
         let list = state.allProducts.filter((p) => {

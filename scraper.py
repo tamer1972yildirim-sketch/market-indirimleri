@@ -559,24 +559,115 @@ def _parse_sok_html_fallback(html_text: str) -> list[dict[str, Any]]:
     return parsed
 
 
+def _slugify_tr(text: str) -> str:
+    """URL oluşturmak için Türkçe metni güvenli slug formatına çevirir."""
+    tr_map = str.maketrans("çğıöşüÇĞİIÖŞÜ", "cgiosuCGIIOSU")
+    s = _tr_lower(text).translate(tr_map)
+    s = re.sub(r"[^a-z0-9]+", "-", s).strip("-")
+    return s or "urun"
+
+
+def deduplicate_products(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """
+    Ürün listesini hem benzersiz ID'ye hem de (market, normalize edilmiş ürün adı)
+    anahtarına göre tekilleştirir. Aynı ürün tekrar gelirse indirimli (old_price dolu)
+    veya daha düşük fiyatlı kaydı korur.
+    """
+    result: list[dict[str, Any]] = []
+    seen_ids: dict[str, int] = {}
+    seen_names: dict[str, int] = {}
+
+    for item in items:
+        pid = item.get("id", "")
+        market = item.get("market", "")
+        norm_name = re.sub(r"\s+", " ", _tr_lower(item.get("name", ""))).strip()
+        if not pid or not norm_name:
+            continue
+
+        name_key = f"{market}|{norm_name}"
+        existing_idx = seen_ids.get(pid)
+        if existing_idx is None:
+            existing_idx = seen_names.get(name_key)
+
+        if existing_idx is not None:
+            existing = result[existing_idx]
+            new_has_disc = bool(item.get("old_price")) and not bool(existing.get("old_price"))
+            new_cheaper = item.get("price", 0) < existing.get("price", 0)
+            new_has_img = bool(item.get("image")) and not bool(existing.get("image"))
+            if new_has_disc or new_cheaper or new_has_img:
+                result[existing_idx] = item
+                seen_ids[pid] = existing_idx
+                seen_names[name_key] = existing_idx
+            continue
+
+        idx = len(result)
+        result.append(item)
+        seen_ids[pid] = idx
+        seen_names[name_key] = idx
+
+    return result
+
+
 def scrape_sok(client: httpx.Client) -> list[dict[str, Any]]:
-    """ŞOK Market indirimli ürünler sayfalarından güncel fırsatları çeker."""
-    logger.info("[ŞOK] İndirimli ürünler taranıyor...")
-    base_pages = [
-        ("https://www.sokmarket.com.tr/indirimli-urunler-cms-pl1", 6),
-        ("https://www.sokmarket.com.tr/50-tl-ve-uzeri-indirimli-urunler-pgrp-11d42a6b-df28-4fe6-b1a3-7ad6b8d7f9a0", 1),
+    """
+    ŞOK Market haftanın fırsatları, 25 TL / 50 TL üzeri kasa arkası indirimleri
+    ve aktif kampanya listelerinden güncel ürünleri çeker.
+    """
+    logger.info("[ŞOK] İndirimli ürünler ve kampanya listeleri taranıyor...")
+    base_domain = "https://www.sokmarket.com.tr"
+
+    # Sabit ana koleksiyonlar (sayfa sınırları artırıldı)
+    seed_collections: list[tuple[str, int]] = [
+        (f"{base_domain}/indirimli-urunler-cms-pl1", 14),
+        (f"{base_domain}/25-tl-ve-uzeri-indirimli-urunler", 3),
+        (f"{base_domain}/50-tl-ve-uzeri-indirimli-urunler-pgrp-11d42a6b-df28-4fe6-b1a3-7ad6b8d7f9a0", 3),
+        (f"{base_domain}/win-kazandiran-urunler-pgrp-f353cf31-f728-425e-a453-5774219a76b8", 3),
+        (f"{base_domain}/gecen-senenin-aralik-fiyatlari-cms-pcr1623", 3),
+        (f"{base_domain}/bunlari-kacirmayin-cms-mps53", 2),
+        (f"{base_domain}/ekstra-bunlari-kacirmayin-cms-mps51", 2),
     ]
 
-    products: list[dict[str, Any]] = []
-    seen_ids: set[str] = set()
+    seen_urls: set[str] = {u for u, _ in seed_collections}
 
-    for base_url, max_pages in base_pages:
+    # Ana sayfa ve /kampanyalar üzerinden dinamik 25 TL / 50 TL ve diğer kampanya listelerini keşfet
+    promo_keywords = (
+        "25-tl", "50-tl", "uzeri", "indirim", "firsat", "kazandiran",
+        "kacirmayin", "1-alana", "kampanya", "fiyatlari",
+    )
+    discovered: list[tuple[str, int]] = []
+    for discovery_path in ("/", "/kampanyalar"):
+        try:
+            d_resp = client.get(f"{base_domain}{discovery_path}")
+            if d_resp.status_code != 200:
+                continue
+            slugs = set(re.findall(r"[a-z0-9-]+-(?:pgrp|cms)-[a-z0-9-]+", d_resp.text))
+            soup_d = BeautifulSoup(d_resp.text, "lxml")
+            for a in soup_d.select("a[href]"):
+                href = a["href"].strip().lstrip("/")
+                if "-pgrp-" in href or "-cms-" in href:
+                    slugs.add(href.split("?")[0])
+
+            for slug in sorted(slugs):
+                if any(k in slug for k in promo_keywords):
+                    full_u = f"{base_domain}/{slug.lstrip('/')}"
+                    if full_u not in seen_urls:
+                        seen_urls.add(full_u)
+                        discovered.append((full_u, 2))
+        except Exception as exc:
+            logger.warning("[ŞOK] Kampanya keşfi uyarısı (%s): %s", discovery_path, exc)
+
+    all_collections = seed_collections + discovered[:8]
+    raw_products: list[dict[str, Any]] = []
+
+    for base_url, max_pages in all_collections:
+        seen_in_collection: set[str] = set()
         for page in range(1, max_pages + 1):
             url = f"{base_url}?page={page}"
             try:
                 resp = client.get(url)
                 if resp.status_code != 200:
-                    logger.warning("[ŞOK] HTTP %d (%s)", resp.status_code, url)
+                    if page > 1 or "25-tl-ve-uzeri-indirimli-urunler" not in base_url:
+                        logger.debug("[ŞOK] HTTP %d (%s)", resp.status_code, url)
                     break
             except Exception as exc:
                 logger.warning("[ŞOK] Sayfa alınamadı (%s): %s", url, exc)
@@ -589,28 +680,44 @@ def scrape_sok(client: httpx.Client) -> list[dict[str, Any]]:
             if not page_items:
                 break
 
-            added = 0
+            new_on_page = 0
             for item in page_items:
-                if item["id"] not in seen_ids:
-                    seen_ids.add(item["id"])
-                    products.append(item)
-                    added += 1
+                if item["id"] not in seen_in_collection:
+                    seen_in_collection.add(item["id"])
+                    raw_products.append(item)
+                    new_on_page += 1
 
-            if added == 0:
+            if new_on_page == 0:
                 break
 
-            time.sleep(0.25)
+            time.sleep(0.18)
 
-    logger.info("[ŞOK] %d ürün çekildi.", len(products))
+    products = deduplicate_products(raw_products)
+    logger.info("[ŞOK] %d tekil ürün çekildi (%d koleksiyon tarandı).", len(products), len(all_collections))
     return products
 
 
 # ---------------------------------------------------------------------------
 # 3. MİGROS SCRAPER
 # ---------------------------------------------------------------------------
+def _has_migros_good_price_badge(raw: dict[str, Any]) -> bool:
+    """Üründe Migros 'İyi Fiyat' veya kampanya rozeti olup olmadığını kontrol eder."""
+    for badge in raw.get("badges") or []:
+        if not isinstance(badge, dict):
+            continue
+        b_name = str(badge.get("name") or "").upper()
+        b_val = _tr_lower(str(badge.get("value") or ""))
+        if b_name in ("GREAT_PRICE", "GOOD_PRICE", "MIGROSKOP") or "iyi fiyat" in b_val or "migroskop" in b_val:
+            return True
+    return bool(raw.get("crmDiscountTags"))
+
+
 def scrape_migros(client: httpx.Client) -> list[dict[str, Any]]:
-    """Migros Sanal Market indirimli ürünler JSON REST API'sinden ürünleri çeker."""
-    logger.info("[Migros] İndirimli ürünler API üzerinden çekiliyor...")
+    """
+    Migros Sanal Market standart indirimli ürünler, Migroskop, İyi Fiyat ve
+    Money/Stokları Bitiriyoruz kampanyalarından ~450-500 tekil ürünü çeker.
+    """
+    logger.info("[Migros] İndirimli ürünler, Migroskop ve İyi Fiyat kampanyaları çekiliyor...")
     migros_headers = {
         **DEFAULT_HEADERS,
         "Accept": "application/json, text/plain, */*",
@@ -618,17 +725,24 @@ def scrape_migros(client: httpx.Client) -> list[dict[str, Any]]:
         "X-PWA": "true",
     }
 
-    screens = [
-        ("tum-indirimli-urunler-dt-0", 5),
-        ("migroskop-urunleri-dt-3", 2),
+    # (ekran yolu, sayfa sınırı, yalnızca indirim/İyi Fiyat rozeti filtresi)
+    screens: list[tuple[str, int, bool]] = [
+        ("tum-indirimli-urunler-dt-0", 13, False),
+        ("migroskop-urunleri-dt-3", 6, False),
+        ("products?q=iyi%20fiyat", 2, True),
+        ("products?q=migros&sirala=onerilenler", 5, True),
+        ("stoklari-bitiriyoruz-dt-4", 2, False),
+        ("money-indirimli-market-urunleri-dt-5", 3, False),
+        ("coklu-indirim-kampanyalari-ve-hediyeli-urunler-dt-1", 2, False),
     ]
 
-    products: list[dict[str, Any]] = []
-    seen_ids: set[str] = set()
+    raw_products: list[dict[str, Any]] = []
+    max_migros_products = 500
 
-    for slug, max_pages in screens:
+    for slug, max_pages, filter_badge_or_disc in screens:
         for page in range(1, max_pages + 1):
-            url = f"https://www.migros.com.tr/rest/search/screens/{slug}?sayfa={page}"
+            sep = "&" if "?" in slug else "?"
+            url = f"https://www.migros.com.tr/rest/search/screens/{slug}{sep}sayfa={page}"
             try:
                 resp = client.get(url, headers=migros_headers)
                 if resp.status_code != 200:
@@ -653,15 +767,16 @@ def scrape_migros(client: httpx.Client) -> list[dict[str, Any]]:
                 if not raw_id or not name:
                     continue
 
-                pid = f"migros-{raw_id}"
-                if pid in seen_ids:
-                    continue
-
                 # Migros fiyatları kuruş cinsindendir (ör. 49995 -> 499.95 TL)
                 shown_raw = raw.get("shownPrice")
                 regular_raw = raw.get("regularPrice")
                 price = round(float(shown_raw) / 100.0, 2) if isinstance(shown_raw, (int, float)) and shown_raw > 0 else None
                 old_price = round(float(regular_raw) / 100.0, 2) if isinstance(regular_raw, (int, float)) and regular_raw > 0 else None
+
+                if filter_badge_or_disc:
+                    has_direct_disc = old_price is not None and price is not None and old_price > price
+                    if not (has_direct_disc or _has_migros_good_price_badge(raw)):
+                        continue
 
                 # Kategori bilgisi
                 ascendants = raw.get("categoryAscendants") or []
@@ -686,7 +801,7 @@ def scrape_migros(client: httpx.Client) -> list[dict[str, Any]]:
                 )
 
                 item = build_product(
-                    product_id=pid,
+                    product_id=f"migros-{raw_id}",
                     market="Migros",
                     name=name,
                     category=normalize_category(raw_cat, name),
@@ -696,17 +811,21 @@ def scrape_migros(client: httpx.Client) -> list[dict[str, Any]]:
                     url=prod_url,
                 )
                 if item:
-                    seen_ids.add(pid)
-                    products.append(item)
+                    raw_products.append(item)
 
-            time.sleep(0.25)
+            time.sleep(0.18)
+            if len(deduplicate_products(raw_products)) >= max_migros_products:
+                break
+        if len(deduplicate_products(raw_products)) >= max_migros_products:
+            break
 
-    logger.info("[Migros] %d ürün çekildi.", len(products))
+    products = deduplicate_products(raw_products)[:max_migros_products]
+    logger.info("[Migros] %d tekil ürün çekildi.", len(products))
     return products
 
 
 # ---------------------------------------------------------------------------
-# 4. A101 SCRAPER
+# 4. A101 SCRAPER (Kamuya Açık Resmi Fiyat Karşılaştırma & Katalog Kaynağı)
 # ---------------------------------------------------------------------------
 def _is_bot_challenge(resp: httpx.Response) -> bool:
     """Yanıtın Cloudflare veya benzeri bir bot doğrulama sayfası olup olmadığını kontrol eder."""
@@ -722,148 +841,217 @@ def _is_bot_challenge(resp: httpx.Response) -> bool:
     )
 
 
-def _extract_a101_next_data(soup: BeautifulSoup, page_url: str) -> list[dict[str, Any]]:
-    """Eğer sayfada __NEXT_DATA__ varsa ürün listesini ayrıştırır."""
-    script = soup.find("script", id="__NEXT_DATA__")
-    if not script or not script.string:
-        return []
-
-    try:
-        data = json.loads(script.string)
-    except json.JSONDecodeError:
-        return []
-
-    found: list[dict[str, Any]] = []
-
-    def walk(node: Any) -> None:
-        if isinstance(node, list):
-            for el in node:
-                walk(el)
-        elif isinstance(node, dict):
-            # A101 ürün nesnesi sezgisel kontrolü
-            title = node.get("title") or node.get("name") or node.get("productName")
-            price_val = node.get("discountedPrice") or node.get("sellingPrice") or node.get("price")
-            if isinstance(title, str) and price_val is not None:
-                if isinstance(price_val, dict):
-                    price_val = price_val.get("discounted") or price_val.get("normal") or price_val.get("value")
-                p = parse_tr_price(price_val)
-                old_raw = node.get("normalPrice") or node.get("originalPrice") or node.get("retailPrice")
-                if isinstance(old_raw, dict):
-                    old_raw = old_raw.get("normal") or old_raw.get("value")
-                old_p = parse_tr_price(old_raw)
-
-                img = ""
-                raw_imgs = node.get("images") or node.get("image")
-                if isinstance(raw_imgs, str):
-                    img = raw_imgs
-                elif isinstance(raw_imgs, list) and raw_imgs:
-                    first = raw_imgs[0]
-                    img = first if isinstance(first, str) else (first.get("url") or first.get("src") or "")
-
-                slug = node.get("url") or node.get("slug") or ""
-                url = urljoin("https://www.a101.com.tr", slug) if slug else page_url
-                raw_id = str(node.get("id") or node.get("sku") or make_stable_id("a101", f"{title}|{url}"))
-                pid = raw_id if raw_id.startswith("a101-") else f"a101-{raw_id}"
-
-                item = build_product(
-                    product_id=pid,
-                    market="A101",
-                    name=title,
-                    category=normalize_category(str(node.get("category") or ""), title),
-                    price=p,
-                    old_price=old_p,
-                    image=img,
-                    url=url,
-                )
-                if item:
-                    found.append(item)
-            for v in node.values():
-                if isinstance(v, (dict, list)):
-                    walk(v)
-
-    walk(data)
-    return found
-
-
-def scrape_a101(client: httpx.Client) -> list[dict[str, Any]]:
+def _fetch_a101_from_marketfiyati(client: httpx.Client) -> list[dict[str, Any]]:
     """
-    A101 fırsat/aktüel sayfalarını standart HTTP isteğiyle tarar.
-    Bot koruması (HTTP 403 / Cloudflare) ile karşılaşılırsa uyarı loglar ve
-    diğer marketleri etkilemeden boş liste döndürür.
+    T.C. Sanayi ve Teknoloji Bakanlığı & TÜBİTAK BİLGEM koordinesindeki kamuya açık
+    resmi fiyat karşılaştırma platformundan (marketfiyati.org.tr) güncel A101
+    mağaza ürün ve fiyatlarını standart HTTP istekleriyle çeker.
     """
-    logger.info("[A101] Fırsat sayfaları kontrol ediliyor...")
-    candidate_urls = [
-        "https://www.a101.com.tr/kapida/haftanin-yildizlari",
-        "https://www.a101.com.tr/ekstra",
-        "https://www.a101.com.tr/aldin-aldin-gelecek-hafta-brosuru",
+    api_base = "https://api.marketfiyati.org.tr"
+    mf_headers = {
+        **DEFAULT_HEADERS,
+        "Accept": "application/json",
+        "Content-Type": "application/json",
+        "Origin": "https://marketfiyati.org.tr",
+        "Referer": "https://marketfiyati.org.tr/",
+    }
+
+    # Merkez lokasyonlar (Kadıköy / Çankaya yedekli) üzerinden aktif A101 şubelerini bul
+    locations = [
+        (40.9906, 29.0292, 8),
+        (39.9208, 32.8541, 8),
     ]
 
-    products: list[dict[str, Any]] = []
-    seen_ids: set[str] = set()
-    blocked_count = 0
+    a101_depots: list[str] = []
+    chosen_lat, chosen_lon, chosen_dist = locations[0]
 
-    for url in candidate_urls:
+    for lat, lon, dist in locations:
         try:
-            resp = client.get(url)
-        except Exception as exc:
-            logger.warning("[A101] İstek hatası (%s): %s", url, exc)
-            continue
-
-        if _is_bot_challenge(resp):
-            blocked_count += 1
-            logger.warning(
-                "[A101] Bot koruması / erişim kısıtlaması tespit edildi (HTTP %d, %s).",
-                resp.status_code,
-                url,
+            r_near = client.post(
+                f"{api_base}/api/v2/nearest",
+                headers=mf_headers,
+                json={"latitude": lat, "longitude": lon, "distance": dist},
             )
+            if r_near.status_code != 200:
+                continue
+            stores = r_near.json()
+            if isinstance(stores, list):
+                found = [
+                    str(s["id"])
+                    for s in stores
+                    if isinstance(s, dict) and s.get("marketName") == "a101" and s.get("id")
+                ]
+                if found:
+                    a101_depots = found[:8]
+                    chosen_lat, chosen_lon, chosen_dist = lat, lon, dist
+                    break
+        except Exception as exc:
+            logger.warning("[A101] MarketFiyatı şube sorgusu uyarısı: %s", exc)
+
+    if not a101_depots:
+        logger.warning("[A101] MarketFiyatı üzerinde aktif A101 şubesi bulunamadı.")
+        return []
+
+    # A101 özel markaları ve temel market kategorilerini kapsayan sorgu kelimeleri
+    search_terms = [
+        "birşah", "tarabya", "ahir", "çokça", "çerezya", "zeo", "ovadan", "nimet",
+        "süt", "peynir", "yoğurt", "tereyağı", "zeytin", "ayçiçek yağı",
+        "çay", "kahve", "makarna", "çikolata", "bisküvi", "tavuk",
+        "deterjan", "kağıt havlu", "tuvalet kağıdı", "şampuan",
+    ]
+
+    collected: list[dict[str, Any]] = []
+
+    for term in search_terms:
+        try:
+            resp = client.post(
+                f"{api_base}/api/v2/search",
+                headers=mf_headers,
+                json={
+                    "keywords": term,
+                    "pages": 0,
+                    "size": 36,
+                    "latitude": chosen_lat,
+                    "longitude": chosen_lon,
+                    "distance": chosen_dist,
+                    "depots": a101_depots,
+                },
+            )
+            if resp.status_code != 200:
+                continue
+            payload = resp.json()
+        except Exception as exc:
+            logger.warning("[A101] MarketFiyatı arama hatası (%s): %s", term, exc)
             continue
 
-        soup = BeautifulSoup(resp.text, "lxml")
-        extracted = _extract_a101_next_data(soup, url)
+        for raw in payload.get("content") or []:
+            if not isinstance(raw, dict):
+                continue
+            raw_id = str(raw.get("id") or "").strip()
+            title = clean_whitespace(raw.get("title"))
+            if not raw_id or not title:
+                continue
 
-        # HTML kart fallback
-        if not extracted:
-            for card in soup.select("article, [class*='product-card'], [class*='ProductCard']"):
-                title_el = card.select_one("h3, h2, [class*='title'], [class*='name']")
-                if not title_el:
+            depot_list = raw.get("productDepotInfoList") or []
+            a101_offers = [
+                d for d in depot_list
+                if isinstance(d, dict) and d.get("marketAdi") == "a101" and d.get("price")
+            ]
+            if not a101_offers:
+                continue
+
+            best_offer = min(a101_offers, key=lambda d: float(d["price"]))
+            price = parse_tr_price(best_offer.get("price"))
+            if price is None:
+                continue
+
+            old_price: float | None = None
+            disc_ratio = best_offer.get("discountRatio")
+            if best_offer.get("discount") and isinstance(disc_ratio, (int, float)) and 0 < disc_ratio < 95:
+                old_price = round(price / (1.0 - float(disc_ratio) / 100.0), 2)
+
+            raw_cat = str(raw.get("menu_category") or raw.get("main_category") or "")
+            img_url = str(raw.get("imageUrl") or "").strip()
+            slug = _slugify_tr(title)
+            prod_url = f"https://marketfiyati.org.tr/detay/{raw_id}/{slug}"
+
+            item = build_product(
+                product_id=f"a101-mf-{raw_id}",
+                market="A101",
+                name=title,
+                category=normalize_category(raw_cat, title),
+                price=price,
+                old_price=old_price,
+                image=img_url,
+                url=prod_url,
+            )
+            if item:
+                collected.append(item)
+
+        time.sleep(0.12)
+
+    return deduplicate_products(collected)
+
+
+def _fetch_a101_html_catalog_fallback(client: httpx.Client) -> list[dict[str, Any]]:
+    """
+    Yedek olarak kamuya açık aktüel katalog sayfasından (aktuel-urunler.com)
+    BeautifulSoup ile tablo/liste biçimindeki A101 aktüel ürün satırlarını ayrıştırır.
+    """
+    catalog_index = "https://aktuel-urunler.com/a101-aktuel-urunler/"
+    try:
+        resp = client.get(catalog_index)
+        if resp.status_code != 200 or _is_bot_challenge(resp):
+            return []
+    except Exception as exc:
+        logger.warning("[A101] Yedek katalog kaynağına erişilemedi: %s", exc)
+        return []
+
+    soup = BeautifulSoup(resp.text, "lxml")
+    post_urls: list[str] = []
+    for a in soup.select("h2 a[href], h3 a[href], article a[href]"):
+        href = a.get("href", "").strip()
+        if "a101-" in href.lower() and href not in post_urls and href != catalog_index:
+            post_urls.append(href)
+
+    items: list[dict[str, Any]] = []
+    line_re = re.compile(r"^(.{4,90}?)\s*[:\-–]\s*(\d{1,3}(?:\.\d{3})*(?:,\d{1,2})?)\s*(?:TL|₺)$", re.IGNORECASE)
+
+    for post_url in post_urls[:2]:
+        try:
+            pr = client.get(post_url)
+            if pr.status_code != 200 or _is_bot_challenge(pr):
+                continue
+            psoup = BeautifulSoup(pr.text, "lxml")
+            og_img_el = psoup.select_one("meta[property='og:image']")
+            fallback_img = og_img_el.get("content", "").strip() if og_img_el else ""
+
+            for li in psoup.select("article li, .entry-content li, table tr"):
+                txt = clean_whitespace(li.get_text(" ", strip=True))
+                m = line_re.match(txt)
+                if not m:
                     continue
-                name = clean_whitespace(title_el.get_text(" ", strip=True))
-                price_els = card.select("[class*='price'], [class*='Price']")
-                prices = [p for el in price_els if (p := parse_tr_price(el.get_text(" ", strip=True))) is not None]
-                if not prices:
-                    continue
-                price = min(prices)
-                old_price = max(prices) if len(prices) > 1 and max(prices) > price else None
-                img_el = card.select_one("img")
-                img_url = (img_el.get("src") or img_el.get("data-src") or "") if img_el else ""
-                link_el = card.select_one("a[href]")
-                prod_url = urljoin("https://www.a101.com.tr", link_el["href"]) if link_el else url
+                name, price_str = m.group(1), m.group(2)
+                price = parse_tr_price(price_str)
                 item = build_product(
-                    product_id=make_stable_id("a101", f"{name}|{prod_url}"),
+                    product_id=make_stable_id("a101-cat", f"{name}|{post_url}"),
                     market="A101",
                     name=name,
                     category=normalize_category("", name),
                     price=price,
-                    old_price=old_price,
-                    image=img_url,
-                    url=prod_url,
+                    old_price=None,
+                    image=fallback_img,
+                    url=post_url,
                 )
                 if item:
-                    extracted.append(item)
+                    items.append(item)
+        except Exception:
+            continue
 
-        for item in extracted:
-            if item["id"] not in seen_ids:
-                seen_ids.add(item["id"])
-                products.append(item)
+    return deduplicate_products(items)
 
-    if not products and blocked_count == len(candidate_urls):
-        logger.error(
-            "[A101] Tüm A101 uç noktaları Cloudflare bot koruması nedeniyle erişilemez durumda; "
-            "veri çekilemedi, diğer marketlerle devam ediliyor."
-        )
-    else:
-        logger.info("[A101] %d ürün çekildi.", len(products))
 
+def scrape_a101(client: httpx.Client) -> list[dict[str, Any]]:
+    """
+    Bot korumalı a101.com.tr yerine kamuya açık, bot korumasız resmi fiyat karşılaştırma
+    ve katalog kaynaklarından (marketfiyati.org.tr + BeautifulSoup katalog yedeği)
+    güncel A101 ürünlerini çeker. Kaynak erişilemezse hata logu yazıp boş liste döndürür.
+    """
+    logger.info("[A101] Kamuya açık fiyat karşılaştırma kaynağından A101 ürünleri çekiliyor...")
+    try:
+        products = _fetch_a101_from_marketfiyati(client)
+        if not products:
+            logger.info("[A101] Yedek aktüel katalog kaynağı kontrol ediliyor...")
+            products = _fetch_a101_html_catalog_fallback(client)
+    except Exception as exc:
+        logger.error("[A101] Alternatif kaynaktan veri çekilirken hata oluştu: %s", exc)
+        return []
+
+    if not products:
+        logger.error("[A101] Kamuya açık kaynaklardan A101 ürünü alınamadı; diğer marketlerle devam ediliyor.")
+        return []
+
+    logger.info("[A101] %d tekil ürün çekildi.", len(products))
     return products
 
 
@@ -1027,7 +1215,6 @@ def main() -> int:
     ]
 
     all_products: list[dict[str, Any]] = []
-    seen_ids: set[str] = set()
     summary: dict[str, int] = {}
 
     with httpx.Client(
@@ -1037,7 +1224,7 @@ def main() -> int:
     ) as client:
         for market_name, fn in scrapers:
             try:
-                items = fn(client)
+                items = deduplicate_products(fn(client))
             except Exception as exc:
                 logger.exception("[%s] Beklenmeyen hata oluştu, market atlanıyor: %s", market_name, exc)
                 items = []
@@ -1045,13 +1232,11 @@ def main() -> int:
             if not items:
                 logger.warning("[%s] Hiç ürün çekilemedi.", market_name)
 
-            added = 0
-            for item in items:
-                if item["id"] not in seen_ids:
-                    seen_ids.add(item["id"])
-                    all_products.append(item)
-                    added += 1
-            summary[market_name] = added
+            all_products.extend(items)
+
+    all_products = deduplicate_products(all_products)
+    for market_name, _ in scrapers:
+        summary[market_name] = sum(1 for p in all_products if p["market"] == market_name)
 
     # En yüksek indirim oranına sahip ürünleri öne al
     all_products.sort(key=lambda p: (-discount_percent(p), p["price"], p["name"]))
