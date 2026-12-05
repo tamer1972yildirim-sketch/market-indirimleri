@@ -1,6 +1,6 @@
 {
-  "updated_at": "05.12.2026 18:07",
-  "count": 2803,
+  "updated_at": "05.12.2026 18:17",
+  "count": 2804,
   "products": [
     {
       "id": "sok-327892",
@@ -1235,17 +1235,6 @@
       "url": "https://www.migros.com.tr/fiskobirlik-findik-ezmesi-300-g-p-6d1e6d"
     },
     {
-      "id": "sok-4916",
-      "market": "ŞOK",
-      "name": "Milka Oreo Çikolata 100 g",
-      "category": "Atıştırmalık & Tatlı",
-      "price": 89.0,
-      "old_price": 169.0,
-      "badge": null,
-      "image": "https://images.ceptesok.com/cdn-cgi/image/width=400,height=400,fit=pad,quality=80,format=webp/product-assets/sub-folder/f3adad89-7de0-406e-a778-7379c350110e.jpg",
-      "url": "https://www.sokmarket.com.tr/milka-oreo-cikolata-100-g-p-4916"
-    },
-    {
       "id": "sok-3568",
       "market": "ŞOK",
       "name": "Milka Çilekli Yoğurtlu Çikolata 100 g",
@@ -1431,6 +1420,17 @@
       "badge": null,
       "image": "https://images.ceptesok.com/cdn-cgi/image/width=400,height=400,fit=pad,quality=80,format=webp/product-assets/sub-folder/f5d3853c-62d7-4fa3-a171-d71808e0f2af.jpg",
       "url": "https://www.sokmarket.com.tr/cire-aseptine-aloe-vera-krem-300-ml-p-691016"
+    },
+    {
+      "id": "sok-691139",
+      "market": "ŞOK",
+      "name": "Cire Aseptine Gül Krem 300 Ml",
+      "category": "Kişisel Bakım & Kozmetik",
+      "price": 109.0,
+      "old_price": 199.0,
+      "badge": null,
+      "image": "https://images.ceptesok.com/cdn-cgi/image/width=400,height=400,fit=pad,quality=80,format=webp/product-assets/sub-folder/67690d22-eced-413b-b499-0f1ff7ef5175.jpg",
+      "url": "https://www.sokmarket.com.tr/cire-aseptine-gul-krem-300-ml-p-691139"
     },
     {
       "id": "sok-691017",
@@ -2245,6 +2245,17 @@
       "badge": null,
       "image": "https://images.ceptesok.com/cdn-cgi/image/width=400,height=400,fit=pad,quality=80,format=webp/product-assets/sub-folder/917ab0c7-29e9-47c8-99e3-21877e3b9794.jpg",
       "url": "https://www.sokmarket.com.tr/hobby-kivir-kivir-jole-150-ml-p-751106"
+    },
+    {
+      "id": "sok-862380",
+      "market": "ŞOK",
+      "name": "Milka Bonbon Oreo 86 g",
+      "category": "Atıştırmalık & Tatlı",
+      "price": 119.0,
+      "old_price": 199.0,
+      "badge": null,
+      "image": "https://images.ceptesok.com/cdn-cgi/image/width=400,height=400,fit=pad,quality=80,format=webp/product-assets/sub-folder/347ac2e0-298d-483a-9017-eee2dbf88d42.png",
+      "url": "https://www.sokmarket.com.tr/milka-bonbon-oreo-86-g-p-862380"
     },
     {
       "id": "sok-849999",
@@ -11025,17 +11036,6 @@
       "url": "https://www.sokmarket.com.tr/lio-salamura-yagli-siyah-zeytin-261-290-1-kg-p-39627"
     },
     {
-      "id": "sok-5049",
-      "market": "ŞOK",
-      "name": "Kellogg's Corn Flakes Mısır Gevreği 650 g",
-      "category": "Süt & Kahvaltılık",
-      "price": 199.0,
-      "old_price": 249.0,
-      "badge": null,
-      "image": "https://images.ceptesok.com/cdn-cgi/image/width=400,height=400,fit=pad,quality=80,format=webp/product-assets/sub-folder/115542e6-a9c2-4d9e-8fc5-c96f0a718153.png",
-      "url": "https://www.sokmarket.com.tr/kellogg-s-corn-flakes-misir-gevregi-650-g-p-5049"
-    },
-    {
       "id": "sok-723282",
       "market": "ŞOK",
       "name": "Mille Erkek Kapri Ham Bez Lacivert M-l",
@@ -11595,6 +11595,17 @@
       "badge": "Migroskop",
       "image": "https://images.migrosone.com/sanalmarket/product/07020144/7020144_1-524b57.jpg",
       "url": "https://www.migros.com.tr/saklikoy-sade-cikolata-kremali-4-x-100-g-p-6b1e70"
+    },
+    {
+      "id": "migros-20000034013815",
+      "market": "Migros",
+      "name": "Colgate Harry Potter Çocuk Diş Macunu 50 Ml",
+      "category": "Kişisel Bakım & Kozmetik",
+      "price": 179.95,
+      "old_price": 219.95,
+      "badge": "Migroskop",
+      "image": "https://images.migrosone.com/sanalmarket/product/34013815/34013815_1-72ddd2.jpg",
+      "url": "https://www.migros.com.tr/colgate-harry-potter-cocuk-dis-macunu-50-ml-p-2070277"
     },
     {
       "id": "migros-20000010017145",
