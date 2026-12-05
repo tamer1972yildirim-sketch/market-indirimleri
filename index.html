@@ -604,17 +604,60 @@
     .badge-Migros { background: var(--migros-bg); color: var(--migros-text); }
     .badge-tk { background: var(--tk-bg); color: var(--tk-text); }
 
-    .discount-badge {
+    .card-badges-right {
       position: absolute;
       top: 8px;
       right: 8px;
-      background: #16a34a;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 4px;
+      max-width: 66%;
+      z-index: 2;
+      pointer-events: none;
+    }
+
+    .discount-badge,
+    .promo-badge {
       color: #ffffff;
-      font-size: 0.74rem;
+      font-size: 0.71rem;
       font-weight: 800;
       padding: 3px 8px;
       border-radius: 7px;
+      line-height: 1.25;
+      white-space: nowrap;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .discount-badge {
+      background: #16a34a;
       box-shadow: 0 2px 8px rgba(22, 163, 74, 0.32);
+    }
+
+    .promo-multibuy {
+      background: linear-gradient(135deg, #7c3aed 0%, #db2777 100%);
+      box-shadow: 0 2px 8px rgba(124, 58, 237, 0.32);
+    }
+
+    .promo-threshold {
+      background: linear-gradient(135deg, #ea580c 0%, #dc2626 100%);
+      box-shadow: 0 2px 8px rgba(234, 88, 12, 0.32);
+    }
+
+    .promo-catalog {
+      background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
+      box-shadow: 0 2px 8px rgba(37, 99, 235, 0.28);
+    }
+
+    .mini-promo-badge {
+      font-size: 0.63rem;
+      font-weight: 800;
+      padding: 2px 6px;
+      border-radius: 5px;
+      color: #ffffff;
+      background: #7c3aed;
     }
 
     .card-body {
@@ -1304,8 +1347,9 @@
         gap: 8px;
       }
       .market-badge,
-      .discount-badge {
-        font-size: 0.64rem;
+      .discount-badge,
+      .promo-badge {
+        font-size: 0.62rem;
         padding: 2px 6px;
       }
       .quick-link {
@@ -1646,6 +1690,29 @@
         return 0;
       }
 
+      function getPromoRank(product) {
+        if (!product.badge) return 0;
+        const low = normalizeTr(product.badge);
+        if (low.includes("al ") || low.includes("alana") || low.includes("2.si") || low.includes("üzeri") || low.includes("sepette") || low.includes("çok al")) {
+          return 3;
+        }
+        if (low.includes("iyi fiyat") || low.includes("haftanın yıldızları") || low.includes("aldın aldın") || low.includes("kat kat") || low.includes("win")) {
+          return 2;
+        }
+        return 1;
+      }
+
+      function getPromoBadgeClass(badgeText) {
+        const low = normalizeTr(badgeText);
+        if (low.includes("al ") || low.includes("alana") || low.includes("2.si") || low.includes("ikincisi") || low.includes("çok al") || low.includes("alım")) {
+          return "promo-multibuy";
+        }
+        if (low.includes("üzeri") || low.includes("sepette")) {
+          return "promo-threshold";
+        }
+        return "promo-catalog";
+      }
+
       function escapeHtml(str) {
         return String(str || "")
           .replace(/&/g, "&amp;")
@@ -1702,6 +1769,7 @@
               market: fresh.market,
               price: fresh.price,
               old_price: fresh.old_price,
+              badge: fresh.badge || entry.badge || null,
               image: fresh.image,
               url: fresh.url
             };
@@ -1730,6 +1798,7 @@
             name: prod.name,
             price: prod.price,
             old_price: prod.old_price,
+            badge: prod.badge || null,
             image: prod.image,
             url: prod.url,
             qty: 1
@@ -1876,10 +1945,14 @@
         let list = state.allProducts.filter((p) => {
           if (state.selectedMarket !== "ALL" && p.market !== state.selectedMarket) return false;
           if (state.selectedCategory !== "ALL" && (p.category || "Aktüel Fırsatlar") !== state.selectedCategory) return false;
-          if (state.onlyDiscounted && !(p.old_price && p.old_price > p.price)) return false;
+          if (state.onlyDiscounted) {
+            const hasDirectDiscount = Boolean(p.old_price && p.old_price > p.price);
+            const hasCampaignBadge = Boolean(p.badge);
+            if (!hasDirectDiscount && !hasCampaignBadge) return false;
+          }
 
           if (tokens.length) {
-            const haystack = normalizeTr(`${p.name} ${p.category} ${p.market}`);
+            const haystack = normalizeTr(`${p.name} ${p.category} ${p.market} ${p.badge || ""}`);
             for (const tok of tokens) {
               if (!haystack.includes(tok)) return false;
             }
@@ -1889,20 +1962,20 @@
 
         switch (state.sortBy) {
           case "price-asc":
-            list.sort((a, b) => a.price - b.price || getDiscountRate(b) - getDiscountRate(a));
+            list.sort((a, b) => a.price - b.price || getDiscountRate(b) - getDiscountRate(a) || getPromoRank(b) - getPromoRank(a));
             break;
           case "price-desc":
-            list.sort((a, b) => b.price - a.price || getDiscountRate(b) - getDiscountRate(a));
+            list.sort((a, b) => b.price - a.price || getDiscountRate(b) - getDiscountRate(a) || getPromoRank(b) - getPromoRank(a));
             break;
           case "discount-desc":
-            list.sort((a, b) => getDiscountRate(b) - getDiscountRate(a) || getSavingsAmount(b) - getSavingsAmount(a) || a.price - b.price);
+            list.sort((a, b) => getDiscountRate(b) - getDiscountRate(a) || getSavingsAmount(b) - getSavingsAmount(a) || getPromoRank(b) - getPromoRank(a) || a.price - b.price);
             break;
           case "name-asc":
             list.sort((a, b) => a.name.localeCompare(b.name, "tr-TR"));
             break;
           case "savings-desc":
           default:
-            list.sort((a, b) => getSavingsAmount(b) - getSavingsAmount(a) || getDiscountRate(b) - getDiscountRate(a) || a.price - b.price);
+            list.sort((a, b) => getSavingsAmount(b) - getSavingsAmount(a) || getDiscountRate(b) - getDiscountRate(a) || getPromoRank(b) - getPromoRank(a) || a.price - b.price);
             break;
         }
 
@@ -1976,12 +2049,21 @@
             const imgSrc = safeUrl(p.image, PLACEHOLDER_SVG);
             const prodUrl = safeUrl(p.url, OFFICIAL_URLS[p.market] || "#");
             const badgeClass = getMarketBadgeClass(p.market);
+            const promoBadge = p.badge ? String(p.badge).trim() : "";
+            const promoClass = promoBadge ? getPromoBadgeClass(promoBadge) : "";
 
             return `
               <article class="product-card">
                 <div class="card-media">
                   <span class="market-badge ${escapeHtml(badgeClass)}">${escapeHtml(p.market)}</span>
-                  ${discRate > 0 ? `<span class="discount-badge">-%${discRate}</span>` : ""}
+                  ${
+                    discRate > 0 || promoBadge
+                      ? `<div class="card-badges-right">
+                          ${discRate > 0 ? `<span class="discount-badge">%${discRate} İndirim</span>` : ""}
+                          ${promoBadge ? `<span class="promo-badge ${escapeHtml(promoClass)}">${escapeHtml(promoBadge)}</span>` : ""}
+                        </div>`
+                      : ""
+                  }
                   <img
                     src="${escapeHtml(imgSrc)}"
                     alt="${escapeHtml(p.name)}"
@@ -2100,6 +2182,7 @@
                 <div class="list-item-info">
                   <div class="list-item-top">
                     <span class="mini-badge ${escapeHtml(getMarketBadgeClass(item.market))}">${escapeHtml(item.market)}</span>
+                    ${item.badge ? `<span class="mini-promo-badge">${escapeHtml(item.badge)}</span>` : ""}
                   </div>
                   <div class="list-item-name">${escapeHtml(item.name)}</div>
                   <div class="list-item-prices">
